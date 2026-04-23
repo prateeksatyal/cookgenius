@@ -1,0 +1,137 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isSignedIn() { return request.auth != null; }
+    // NOTE: In strict production, request.auth.token.email_verified == true can be used.
+    function isVerified() { return isSignedIn(); } 
+    
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+    
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // Users Collection
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['displayName', 'photoURL']) &&
+               data.keys().size() == 2 &&
+               data.displayName is string &&
+               data.displayName.size() <= 100 &&
+               data.photoURL is string &&
+               data.photoURL.size() <= 1000;
+      }
+
+      allow get: if isVerified() && request.auth.uid == userId;
+      allow create: if isVerified() && 
+                    isValidId(userId) && 
+                    request.auth.uid == userId && 
+                    isValidUser(incoming());
+      allow update: if isVerified() && 
+                    isValidId(userId) && 
+                    request.auth.uid == userId && 
+                    isValidUser(incoming()); 
+      allow delete: if false; 
+    }
+
+    // Households Collection
+    match /households/{householdId} {
+      function isHouseholdMember() {
+        return existing().members.keys().hasAny([request.auth.uid]);
+      }
+      
+      function isHouseholdOwner() {
+        return existing().ownerId == request.auth.uid;
+      }
+      
+      function isValidHouseholdCreate(data) {
+        return data.keys().hasAll(['name', 'ownerId', 'members', 'createdAt']) &&
+               (data.keys().size() >= 4 && data.keys().size() <= 6) &&
+               data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+               data.ownerId == request.auth.uid &&
+               data.createdAt == request.time &&
+               data.members is map &&
+               data.members.keys().hasAll([request.auth.uid]) &&
+               data.members[request.auth.uid] == 'admin' &&
+               data.members.size() == 1; 
+      }
+      
+      function isValidHouseholdUpdate(data) {
+        return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+               data.ownerId == existing().ownerId &&
+               data.members is map &&
+               data.members.size() <= 60; 
+      }
+
+      allow get: if isVerified() && isValidId(householdId) && isHouseholdMember();
+      allow list: if isVerified() && resource.data.members.keys().hasAny([request.auth.uid]);
+
+      allow create: if isVerified() && 
+                    isValidId(householdId) && 
+                    isValidHouseholdCreate(incoming());
+
+      allow update: if isVerified() && 
+                    isValidId(householdId) && 
+                    isValidHouseholdUpdate(incoming()) &&
+                    (
+                      (isHouseholdOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['members'])) ||
+                      (isHouseholdOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['name'])) ||
+                      (isHouseholdOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['members', 'name']))
+                    );
+
+      allow delete: if isVerified() && isValidId(householdId) && isHouseholdOwner();
+
+      // Recipes Subcollection
+      match /recipes/{recipeId} {
+        
+        function getHouseholdRole() {
+          let hDoc = get(/databases/$(database)/documents/households/$(householdId));
+          return (hDoc != null && hDoc.data.members.keys().hasAny([request.auth.uid])) ? hDoc.data.members[request.auth.uid] : null;
+        }
+
+        function canReadHousehold() { return getHouseholdRole() != null; }
+        function canWriteHousehold() { return getHouseholdRole() in ['admin', 'member']; }
+
+        // The exact data constraints
+        // We know that user could be sending sourceUrl and imageUrl as well.
+        function isValidRecipe(data) {
+          return data.keys().hasAll(['title', 'ingredients', 'instructions', 'category', 'authorId', 'householdId', 'createdAt']) &&
+                 data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+                 data.category is string && data.category.size() <= 50 &&
+                 data.ingredients is list && data.ingredients.size() > 0 && data.ingredients.size() <= 100 && (data.ingredients[0] is string || data.ingredients.size() == 0) && 
+                 data.instructions is list && data.instructions.size() > 0 && data.instructions.size() <= 100 && (data.instructions[0] is string || data.instructions.size() == 0) &&
+                 data.authorId == request.auth.uid &&
+                 data.householdId == householdId;
+        }
+        
+        // Use path variable in get() is safe for list
+        allow read: if isVerified() && isValidId(recipeId) && canReadHousehold();
+        
+        allow create: if isVerified() && 
+                      isValidId(recipeId) &&
+                      isValidRecipe(incoming()) &&
+                      incoming().createdAt == request.time &&
+                      canWriteHousehold();
+
+        allow update: if isVerified() &&
+                      isValidId(recipeId) &&
+                      isValidRecipe(incoming()) &&
+                      incoming().createdAt == existing().createdAt &&
+                      incoming().authorId == existing().authorId &&
+                      canWriteHousehold();
+
+        allow delete: if isVerified() && 
+                      isValidId(recipeId) && 
+                      canWriteHousehold();
+      }
+    }
+  }
+}

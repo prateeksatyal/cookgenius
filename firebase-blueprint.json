@@ -1,0 +1,65 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile data",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" }
+      },
+      "required": ["displayName"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "A shared family/household for recipes.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "members": { 
+          "type": "object",
+          "description": "Map of user IDs to roles (e.g. 'admin', 'member', 'viewer')"
+        },
+        "createdAt": { "type": "string" },
+        "isStock": { "type": "boolean" }
+      },
+      "required": ["name", "ownerId", "members", "createdAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "A recipe that belongs to a household.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "ingredients": { "type": "array" },
+        "instructions": { "type": "array" },
+        "category": { "type": "string" },
+        "rating": { "type": "number" },
+        "estimatedTime": { "type": "number" },
+        "authorId": { "type": "string" },
+        "householdId": { "type": "string" },
+        "sourceUrl": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "isStock": { "type": "boolean" }
+      },
+      "required": ["title", "ingredients", "instructions", "category", "authorId", "householdId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Stores user profiles."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Stores the shared family/households."
+    },
+    "/households/{householdId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Stores recipes for the households."
+    }
+  }
+}
